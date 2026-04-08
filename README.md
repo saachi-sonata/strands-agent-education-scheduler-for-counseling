@@ -45,12 +45,22 @@ Requires an AWS account with Bedrock model access enabled.
    ```
    Enter your AWS Access Key ID, Secret Access Key, and region (`us-east-1`). This stores credentials in `~/.aws/credentials`.
 
-3. **Enable model access** in the [Bedrock console](https://console.aws.amazon.com/bedrock/home#/modelaccess):
-   - Navigate to "Model access" in the left sidebar
-   - Request access to Anthropic Claude models
-   - Wait for access to be granted (usually instant)
+3. **IAM permissions** — your IAM user/role needs at minimum:
+   - `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` — to call models
+   - `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles` — to list models
+   - If deploying to AgentCore, you also need: `ecr:*`, `iam:CreateRole`, `iam:AttachRolePolicy`, `codebuild:*`, `s3:*`, and `bedrock-agentcore:*`
+   - Users with `AdministratorAccess` already have all of the above.
 
-4. **Verify setup**:
+4. **Enable model access** — this is separate from IAM permissions. Even with admin access, models must be explicitly enabled at the account level:
+   - Go to the [Bedrock console](https://console.aws.amazon.com/bedrock/home#/modelaccess)
+   - Navigate to **"Model access"** in the left sidebar
+   - Click **"Modify model access"**
+   - Check **Anthropic > Claude** models and submit
+   - Wait for access status to show "Access granted" (usually instant)
+   
+   Without this step, you will get `AccessDeniedException` even with full IAM permissions.
+
+5. **Verify setup**:
    ```bash
    # Check credentials work
    aws sts get-caller-identity
@@ -58,6 +68,8 @@ Requires an AWS account with Bedrock model access enabled.
    # Check you can see Claude models
    aws bedrock list-inference-profiles --query "inferenceProfileSummaries[?contains(inferenceProfileId, 'claude')].[inferenceProfileId]" --output table --region us-east-1
    ```
+   
+   If the table is empty, model access hasn't been enabled (step 4). If the command fails with a permissions error, check your IAM permissions (step 3).
 
 #### Option B: OpenAI
 
@@ -145,6 +157,28 @@ If this works, your credentials and model access are correctly configured.
 
 > **Note**: Cloud deployment requires AWS credentials (Option A above). If you're using OpenAI, Anthropic, or Ollama, you can still run the agent locally — just skip this section.
 
+### Required IAM Permissions
+
+`agentcore deploy` creates several AWS resources on your behalf. Your IAM user/role needs permissions for:
+
+| Service | Actions | Purpose |
+|---------|---------|---------|
+| IAM | `CreateRole`, `PutRolePolicy`, `AttachRolePolicy`, `GetRole`, `PassRole` | Creates execution role + CodeBuild role |
+| ECR | `CreateRepository`, `GetAuthorizationToken`, `BatchGetImage`, `PutImage` | Creates repo and pushes container image |
+| CodeBuild | `CreateProject`, `StartBuild`, `BatchGetBuilds` | Builds ARM64 container in the cloud |
+| S3 | `CreateBucket`, `PutObject`, `GetObject` | Uploads source code for CodeBuild |
+| Bedrock AgentCore | `CreateAgentRuntime`, `GetAgentRuntime`, `InvokeAgentRuntime` | Creates and invokes the runtime |
+| CloudWatch Logs | `CreateLogGroup`, `DescribeLogGroups`, `GetLogEvents` | Viewing runtime logs |
+| STS | `GetCallerIdentity` | Detects account ID |
+
+**Required managed policies**:
+- `AmazonBedrockFullAccess`
+- `AmazonEC2ContainerRegistryFullAccess`
+- `AWSCodeBuildAdminAccess`
+- `AmazonS3FullAccess`
+- `IAMFullAccess`
+- `CloudWatchLogsFullAccess`
+
 ### Step 1: Configure
 
 ```bash
@@ -158,6 +192,14 @@ This creates a `.bedrock_agentcore.yaml` config file. The CLI auto-detects your 
 ```bash
 agentcore deploy
 ```
+
+To deploy with a specific model:
+
+```bash
+agentcore deploy --env STRANDS_MODEL_ID=us.anthropic.claude-sonnet-4-6
+```
+
+If no `--env` is passed, the agent defaults to `us.anthropic.claude-sonnet-4-20250514-v1:0` (Claude Sonnet 4).
 
 This command handles everything:
 - Creates an ECR repository for the container image
@@ -214,9 +256,14 @@ The agent uses Amazon Bedrock by default. The model is set in `agents/education_
 
 To change the model at deploy time:
 
-```bash
-agentcore deploy --env STRANDS_MODEL_ID=us.anthropic.claude-sonnet-4-6
-```
+| Model | Deploy command |
+|-------|---------------|
+| Claude Sonnet 4 (default) | `agentcore deploy` |
+| Claude Sonnet 4.6 | `agentcore deploy --env STRANDS_MODEL_ID=us.anthropic.claude-sonnet-4-6` |
+| Claude Sonnet 4.5 | `agentcore deploy --env STRANDS_MODEL_ID=us.anthropic.claude-sonnet-4-5-20250929-v1:0` |
+| Claude 3.7 Sonnet | `agentcore deploy --env STRANDS_MODEL_ID=us.anthropic.claude-3-7-sonnet-20250219-v1:0` |
+
+To change the model later, redeploy with a different `--env` value.
 
 ### Authentication
 
